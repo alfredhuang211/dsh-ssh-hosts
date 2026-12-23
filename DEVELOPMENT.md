@@ -112,20 +112,12 @@ not.**
 
 ## 4. Versioning and `engines.dsh`
 
-`engines.dsh` declares which Harness versions this package accepts. The trap:
-
-**Prereleases need an explicit branch.** node-semver only lets a prerelease
-satisfy a range when a comparator on the *same* `major.minor.patch` tuple
-carries a prerelease tag:
-
-```
->=0.2.0-rc.1 <0.3.0                            ✗ rejects 0.2.3-alpha.2
->=0.2.0-rc.1 <0.3.0 || >=0.2.3-alpha.2 <0.3.0  ✓
-```
-
-This package uses the second form. DSH's own check runs with
-`includePrerelease`, but a user's plain `npm install` does not, so the first form
-fails outside DSH while passing inside it.
+`engines.dsh` is `>=0.2.0-rc.1`, retaining the original minimum without an
+upper bound. DSH's compatibility check uses node-semver's `includePrerelease`,
+so this range includes newer prereleases such as `0.3.0-rc.3`. Other SemVer
+consumers using default prerelease handling may interpret the range differently.
+An accepted version is not proof of runtime or security compatibility; in
+particular, the host route API needs separate security review on newer DSH.
 
 ---
 
