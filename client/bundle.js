@@ -25,15 +25,16 @@
  * 4. 字体：继承宿主（卡片不指定 font-family —— 设置面板里换字体会和 App 其余部分打架）。
  *    ⚠️ 对 skill 默认规则的显式覆盖：不用 Tailwind、不自选字体、不引入图标库，
  *    按钮一律文字标签（宿主只提供 React 与 --dsw-* 变量，卡片必须像 App 自己的一部分）。
- * 5. 布局：单列纵向（窄列是硬约束，绝不横向滚动）。信息层级 = 名称+状态徽章 →
- *    连接事实 → 操作；优化重点是「就地反馈」（校验错误、测试结果、删除确认都出现在
- *    触发它的那个元素旁边），而不是重排版式。
+ * 5. 布局：主机列表纵向堆叠（窄列是硬约束，绝不横向滚动）。编辑表单就地嵌在
+ *    主机卡片里，新增表单位于列表顶部；连接信息 / 登录认证 / 其他设置分组，
+ *    窄列单列、宽了才并排。优化重点是「就地反馈」（校验错误、测试结果、删除确认
+ *    都出现在触发它的那个元素旁边），而不是重排版式。
  * ───────────────────────────────────────────────────────────────────────
  *
  * 布局约束（有回归测试盯着）：卡片会被塞进设置侧栏那种很窄的列里，所以
  *  - 一律 width:100% + boxSizing:border-box + minWidth:0，绝不横向滚动；
  *  - 主机列表是纵向堆叠的块，不是宽表格；字段行 flexWrap，长路径 break-all；
- *  - 表单用 auto-fit 网格，宽了就两列，窄了自动落成一列。
+ *  - 表单用 auto-fit 网格 + min(100%, 220px)，窄列单列、宽了才并排。
  */
 window.__ModuleLoader__.load({
   id: '@alfredhuang211/dsh-ssh-hosts',
@@ -77,14 +78,19 @@ window.__ModuleLoader__.load({
     var JUMP_PATTERN = /^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+(?::[0-9]{1,5})?$/
     var MAX_DESCRIPTION = 400
 
-    var border = '1px solid var(--dsw-border, #d0d0d0)'
+    var borderColor = 'var(--dsw-alias-border-l2, var(--dsw-border, #d0d0d0))'
+    var softBorderColor = 'var(--dsw-alias-border-l1, var(--dsw-border, #d0d0d0))'
+    var border = '1px solid ' + borderColor
+    var softBorder = '1px solid ' + softBorderColor
+    var accentColor = 'var(--dsw-alias-brand-primary, var(--dsw-accent, #4a7dff))'
+    var secondaryText = 'var(--dsw-alias-label-secondary, inherit)'
     var muted = { fontSize: '12px', opacity: 0.72 }
     /** ⚠️ React DOM（dev 构建）会 Object.freeze 它收到的每个 style 对象，
      *  所以共享样式常量只能当只读底稿：永远返回新对象，绝不原地改。 */
     function mutedWith(extra) { return Object.assign({}, muted, extra) }
-    var dangerColor = 'var(--dsw-danger, #d33)'
-    var okColor = 'var(--dsw-success, #1a7f37)'
-    var warnColor = 'var(--dsw-warning, #9a6700)'
+    var dangerColor = 'var(--dsw-alias-state-error-primary, var(--dsw-danger, #d33))'
+    var okColor = 'var(--dsw-alias-state-success-primary, var(--dsw-success, #1a7f37))'
+    var warnColor = 'var(--dsw-alias-state-warn-primary, var(--dsw-warning, #9a6700))'
     /** 卡片根样式：窄列里不撑破、长串自己断行 */
     var rootStyle = {
       padding: '4px 0', width: '100%', maxWidth: '100%', minWidth: 0,
@@ -103,10 +109,11 @@ window.__ModuleLoader__.load({
         boxSizing: 'border-box'
       }
     }
-    function buttonStyle(primary) {
+    function buttonStyle(primary, disabled) {
       return {
-        padding: '5px 10px', borderRadius: '6px', cursor: 'pointer', fontSize: '12px',
-        border: border, background: primary ? 'var(--dsw-accent, #4a7dff)' : 'transparent',
+        padding: '5px 10px', borderRadius: '6px', cursor: disabled ? 'not-allowed' : 'pointer',
+        fontSize: '12px', opacity: disabled ? 0.55 : 1,
+        border: border, background: primary ? accentColor : 'transparent',
         color: primary ? '#fff' : 'inherit', maxWidth: '100%'
       }
     }
@@ -119,12 +126,43 @@ window.__ModuleLoader__.load({
     function codeStyle() {
       return { fontSize: '12px', wordBreak: 'break-all', minWidth: 0 }
     }
+    /** 表单字段网格：容器小于一列下限时也绝不撑破；空间足够时才并排。 */
+    function fieldGridStyle() {
+      return {
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
+        gap: '0 12px', alignItems: 'start', minWidth: 0
+      }
+    }
+    function groupStyle() {
+      return {
+        borderTop: softBorder, padding: '10px 0 2px', margin: '10px 0 0',
+        minWidth: 0, width: '100%', boxSizing: 'border-box'
+      }
+    }
+    function groupTitleStyle() {
+      return {
+        fontSize: '12px', fontWeight: 600, color: secondaryText,
+        margin: '0 0 2px', letterSpacing: '0.02em'
+      }
+    }
+    function formBodyStyle() {
+      return {
+        border: 'none', padding: 0, margin: 0, minWidth: 0,
+        width: '100%', boxSizing: 'border-box'
+      }
+    }
+    function footerStyle() {
+      return Object.assign(actionsStyle(), {
+        borderTop: softBorder, paddingTop: '10px', marginTop: '12px', alignItems: 'center'
+      })
+    }
     /** 徽章：tone 决定颜色（默认中性；ok/warn/danger/accent 用于状态） */
     function badgeStyle(tone) {
       var color = tone === 'ok' ? okColor
         : tone === 'warn' ? warnColor
           : tone === 'danger' ? dangerColor
-            : tone === 'accent' ? 'var(--dsw-accent, #4a7dff)' : 'inherit'
+            : tone === 'accent' ? accentColor : 'inherit'
       return {
         fontSize: '11px', padding: '1px 6px', borderRadius: '999px', border: border,
         color: color, opacity: tone === undefined ? 0.8 : 1, whiteSpace: 'nowrap'
@@ -152,6 +190,7 @@ window.__ModuleLoader__.load({
           type: props.type || 'text',
           value: props.value === undefined || props.value === null ? '' : String(props.value),
           placeholder: props.placeholder || '',
+          autoFocus: Boolean(props.autoFocus),
           autoComplete: props.autoComplete || 'off',
           'aria-invalid': err ? 'true' : undefined,
           style: Object.assign(inputStyle(), err ? { borderColor: dangerColor } : null),
@@ -180,7 +219,7 @@ window.__ModuleLoader__.load({
 
     function emptyDraft() {
       return {
-        name: '', host: '', port: '', user: '', auth: 'key', identityFile: '', password: '', passwordRef: '',
+        name: '', host: '', user: '', port: '', auth: 'key', identityFile: '', password: '', passwordRef: '',
         proxyJump: '', defaultWorkdir: '', description: '', tags: '', readOnly: false
       }
     }
@@ -193,8 +232,8 @@ window.__ModuleLoader__.load({
       return {
         name: host.name || '',
         host: host.host || '',
-        port: host.port === undefined || host.port === null || host.port === 22 ? '' : String(host.port),
         user: host.user || '',
+        port: host.port === undefined || host.port === null || host.port === 22 ? '' : String(host.port),
         auth: auth,
         identityFile: host.identityFile || '',
         password: '',
@@ -205,6 +244,18 @@ window.__ModuleLoader__.load({
         tags: Array.isArray(host.tags) ? host.tags.join(', ') : '',
         readOnly: host.readOnly === true
       }
+    }
+
+    /** 草稿是否仍是打开表单时的原样。按字段逐一比较，避免对象键顺序影响「未保存」判断。 */
+    function sameDraft(a, b) {
+      var keys = Object.keys(emptyDraft())
+      for (var i = 0; i < keys.length; i++) {
+        var key = keys[i]
+        var left = a && a[key] !== undefined && a[key] !== null ? String(a[key]) : ''
+        var right = b && b[key] !== undefined && b[key] !== null ? String(b[key]) : ''
+        if (left !== right) return false
+      }
+      return true
     }
 
     /** 草稿 → 请求体：空字段不发，避免把「没填」写成空串覆盖文件里的值。 */
@@ -317,6 +368,31 @@ window.__ModuleLoader__.load({
       return value.length > limit ? value.slice(0, limit) + '…' : value
     }
 
+    /** 切换目标前的未保存修改提示：不直接覆盖草稿，必须明确选择继续编辑或放弃。 */
+    function SwitchPrompt(props) {
+      var prompt = props.prompt
+      if (!prompt) return null
+      return h('div', {
+        role: 'alertdialog', 'aria-label': '有未保存的修改', 'data-ssh-hosts-switch-prompt': '',
+        style: {
+          border: '1px solid ' + warnColor, borderRadius: '6px', padding: '8px 10px',
+          margin: '8px 0', minWidth: 0
+        }
+      },
+        h('div', { style: { fontSize: '13px', fontWeight: 600, marginBottom: '4px' } }, '有未保存的修改'),
+        h('div', { style: mutedWith({ marginBottom: '6px' }) },
+          '切换会丢失当前输入。请继续编辑并保存，或放弃修改后切换到「' + prompt.targetLabel + '」。'),
+        h('div', { style: rowStyle() },
+          h('button', {
+            type: 'button', style: buttonStyle(false, props.busy), disabled: props.busy, autoFocus: true,
+            onClick: prompt.onStay
+          }, '继续编辑'),
+          h('button', {
+            type: 'button', style: Object.assign(buttonStyle(false, props.busy), { color: dangerColor }),
+            disabled: props.busy, onClick: prompt.onDiscard
+          }, '放弃修改并切换')))
+    }
+
     function HostEditor(props) {
       var d = props.draft
       var set = props.setDraft
@@ -332,10 +408,22 @@ window.__ModuleLoader__.load({
       function change(key, value) {
         set(function (prev) { var next = Object.assign({}, prev); next[key] = value; return next })
       }
-      /** Enter = 保存，Esc = 取消：表单里最常见的两个动作不该只能点按钮 */
+      /** Enter = 保存，Esc = 取消；未保存提示出现时 Enter 不提交，Esc 只收起提示。 */
       function onKeyDown(event) {
         if (!event || !event.key) return
-        if (event.key === 'Escape') { event.preventDefault(); props.onCancel(); return }
+        // 中文输入法用 Enter 上屏时不能当作保存。
+        if (event.isComposing || event.keyCode === 229) return
+        if (props.busy) {
+          if (event.key === 'Escape') event.preventDefault()
+          return
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          if (props.switchPrompt && props.onDismissSwitch) props.onDismissSwitch()
+          else props.onCancel()
+          return
+        }
+        if (props.switchPrompt) return
         if (event.key === 'Enter' && event.target && event.target.tagName === 'INPUT') {
           event.preventDefault()
           props.onSave()
@@ -346,27 +434,28 @@ window.__ModuleLoader__.load({
       var usesPassword = d.auth === 'password' || d.auth === 'key+password'
       var passwordSaved = Boolean(d.passwordRef) && existing.passwordConfigured !== false
       var passwordSource = existing.passwordSource ? '（' + existing.passwordSource + '）' : ''
+      var clearsSavedPassword = Boolean(existing.passwordRef) && Boolean(d.passwordRef) && !usesPassword
 
-      var fields = [
+      var connectionFields = [
         h(Field, {
           key: 'name', label: '名称（agent 用这个名字引用）', value: d.name, error: errors.name,
-          onChange: function (v) { change('name', v) }, placeholder: 'web-01'
+          onChange: function (v) { change('name', v) }, placeholder: 'web-01', autoFocus: true
         }),
         h(Field, {
           key: 'host', label: '地址 / IP', value: d.host, error: errors.host,
           onChange: function (v) { change('host', v) }, placeholder: '10.0.0.11'
         }),
         h(Field, {
-          key: 'port', label: '端口（默认 22）', value: d.port, error: errors.port,
-          onChange: function (v) { change('port', v) }, placeholder: '22'
-        }),
-        h(Field, {
           key: 'user', label: '登录用户', value: d.user, error: errors.user,
           onChange: function (v) { change('user', v) }, placeholder: 'deploy'
+        }),
+        h(Field, {
+          key: 'port', label: '端口（默认 22）', value: d.port, error: errors.port,
+          onChange: function (v) { change('port', v) }, placeholder: '22'
         })
       ]
 
-      var authBlock = [
+      var authFields = [
         h(Select, {
           key: 'auth', label: '登录方式', value: d.auth,
           options: [
@@ -379,17 +468,19 @@ window.__ModuleLoader__.load({
         })
       ]
       if (usesKey) {
-        authBlock.push(h(Field, {
+        authFields.push(h(Field, {
           key: 'identityFile', label: '私钥路径（可写 ~，权限必须 0600）', value: d.identityFile, error: errors.identityFile,
           onChange: function (v) { change('identityFile', v) }, placeholder: '~/.ssh/id_ed25519'
         }))
       }
+
+      var passwordFields = []
       if (usesPassword) {
-        authBlock.push(h('div', { key: 'pwstatus', style: Object.assign(rowStyle(), { marginTop: '6px' }) },
+        passwordFields.push(h('div', { key: 'pwstatus', style: Object.assign(rowStyle(), { marginTop: '6px' }) },
           h('span', { style: muted }, '已存密码'),
           h('span', { style: badgeStyle(passwordSaved ? 'ok' : 'warn') },
             passwordSaved ? ('已保存' + passwordSource) : '未设置')))
-        authBlock.push(h(Field, {
+        passwordFields.push(h(Field, {
           key: 'password', label: '密码', type: reveal ? 'text' : 'password', value: d.password,
           autoComplete: 'new-password', error: errors.password,
           placeholder: passwordSaved ? '已保存，留空则不改动' : '登录密码',
@@ -398,17 +489,17 @@ window.__ModuleLoader__.load({
             ? '密码存进 DSH 凭据库（$DSH_HOME/.credentials.yaml，0600），清单里只留一个引用名；界面不回显已存的密码。'
             : '当前 profile 没有凭据服务，密码存不下来：请改用密钥或 ssh-agent。'
         }))
-        authBlock.push(h('div', { key: 'pwactions', style: Object.assign(rowStyle(), { marginTop: '2px' }) },
+        passwordFields.push(h('div', { key: 'pwactions', style: Object.assign(rowStyle(), { marginTop: '2px' }) },
           h('button', {
-            type: 'button', style: buttonStyle(false), disabled: props.busy,
+            type: 'button', style: buttonStyle(false, props.busy), disabled: props.busy,
             onClick: function () { setReveal(!reveal) }
           }, reveal ? '隐藏密码' : '显示密码'),
           passwordSaved ? h('button', {
-            type: 'button', style: buttonStyle(false), disabled: props.busy,
+            type: 'button', style: buttonStyle(false, props.busy), disabled: props.busy,
             onClick: function () { setConfirmingClear(true) }
           }, '清除已存密码') : null))
         if (confirmingClear && passwordSaved) {
-          authBlock.push(h('div', {
+          passwordFields.push(h('div', {
             key: 'pwconfirm',
             style: { border: '1px solid ' + dangerColor, borderRadius: '6px', padding: '6px 8px', margin: '6px 0', minWidth: 0 }
           },
@@ -416,55 +507,81 @@ window.__ModuleLoader__.load({
               '清除后这台机器就没有已存密码了（保存时生效，凭据会一并删掉）。'),
             h('div', { style: rowStyle() },
               h('button', {
-                type: 'button', style: Object.assign(buttonStyle(false), { color: dangerColor }), disabled: props.busy,
+                type: 'button', style: Object.assign(buttonStyle(false, props.busy), { color: dangerColor }), disabled: props.busy,
                 onClick: function () { change('passwordRef', ''); setConfirmingClear(false) }
               }, '确认清除'),
               h('button', {
-                type: 'button', style: buttonStyle(false), disabled: props.busy,
+                type: 'button', style: buttonStyle(false, props.busy), disabled: props.busy,
                 onClick: function () { setConfirmingClear(false) }
               }, '取消'))))
         }
       }
 
-      return h('div', { style: Object.assign(boxStyle(), { marginTop: '10px' }), onKeyDown: onKeyDown },
-        h('div', { style: { fontSize: '13px', fontWeight: 600, marginBottom: '4px' } },
-          props.previousName ? ('编辑 ' + props.previousName) : '新增主机'),
-        h('div', { style: mutedWith({ marginBottom: '2px' }) }, 'Enter 保存，Esc 取消。'),
-        h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0 12px', minWidth: 0 } }, fields),
-        h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0 12px', minWidth: 0 } }, authBlock),
-        h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0 12px', minWidth: 0 } },
-          h(Field, {
-            key: 'proxyJump', label: '跳板机（本清单里的名称，或 user@host:port）', value: d.proxyJump, error: errors.proxyJump,
-            onChange: function (v) { change('proxyJump', v) }, placeholder: 'bastion'
-          }),
-          h(Field, {
-            key: 'defaultWorkdir', label: '默认远端目录（绝对路径）', value: d.defaultWorkdir, error: errors.defaultWorkdir,
-            onChange: function (v) { change('defaultWorkdir', v) }, placeholder: '/srv/app'
-          }),
-          h(Field, {
-            key: 'tags', label: '标签（逗号分隔）', value: d.tags,
-            onChange: function (v) { change('tags', v) }, placeholder: 'prod, web'
-          })),
+      var otherFields = [
         h(Field, {
-          label: '备注', value: d.description, error: errors.description,
+          key: 'proxyJump', label: '跳板机（本清单里的名称，或 user@host:port）', value: d.proxyJump, error: errors.proxyJump,
+          onChange: function (v) { change('proxyJump', v) }, placeholder: 'bastion'
+        }),
+        h(Field, {
+          key: 'defaultWorkdir', label: '默认远端目录（绝对路径）', value: d.defaultWorkdir, error: errors.defaultWorkdir,
+          onChange: function (v) { change('defaultWorkdir', v) }, placeholder: '/srv/app'
+        }),
+        h(Field, {
+          key: 'tags', label: '标签（逗号分隔）', value: d.tags,
+          onChange: function (v) { change('tags', v) }, placeholder: 'prod, web'
+        }),
+        h(Field, {
+          key: 'description', label: '备注', value: d.description, error: errors.description,
           onChange: function (v) { change('description', v) }, placeholder: '生产 Web'
-        }),
-        h(Check, {
-          label: '只读主机（拒绝写文件；这是给模型的护栏，不是沙箱）',
-          value: d.readOnly, onChange: function (v) { change('readOnly', v) }
-        }),
+        })
+      ]
+
+      return h('div', {
+        style: Object.assign(boxStyle(), { marginTop: '8px' }),
+        onKeyDown: onKeyDown,
+        'data-ssh-hosts-host-editor': props.previousName || 'new',
+        'data-ssh-host': props.hostName || undefined
+      },
+        h('div', {
+          role: 'heading', 'aria-level': 2,
+          style: { fontSize: '14px', fontWeight: 600, marginBottom: '4px' }
+        },
+          props.previousName ? ('编辑主机 · ' + props.previousName) : '新增主机'),
+        h('div', { style: mutedWith({ marginBottom: '2px' }) }, 'Enter 保存，Esc 取消。'),
+        h(SwitchPrompt, { prompt: props.switchPrompt, busy: props.busy }),
+        h('fieldset', { disabled: Boolean(props.busy), style: formBodyStyle() },
+          h('section', { role: 'group', 'aria-label': '连接信息', style: groupStyle() },
+            h('div', { style: groupTitleStyle() }, '连接信息'),
+            h('div', { style: fieldGridStyle() }, connectionFields)),
+          h('section', { role: 'group', 'aria-label': '登录认证', style: groupStyle() },
+            h('div', { style: groupTitleStyle() }, '登录认证'),
+            h('div', { style: fieldGridStyle() }, authFields),
+            clearsSavedPassword ? h('div', {
+              role: 'alert',
+              style: { color: warnColor, fontSize: '12px', margin: '6px 0', minWidth: 0, wordBreak: 'break-word' }
+            }, '保存后将清除这台主机的已存密码。想保留密码，请选择「密钥优先，密码兜底」。') : null,
+            passwordFields),
+          h('section', { role: 'group', 'aria-label': '其他设置', style: groupStyle() },
+            h('div', { style: groupTitleStyle() }, '其他设置'),
+            h('div', { style: fieldGridStyle() }, otherFields),
+            h(Check, {
+              label: '只读主机（拒绝写文件；这是给模型的护栏，不是沙箱）',
+              value: d.readOnly, onChange: function (v) { change('readOnly', v) }
+            }))),
         props.formError ? h('div', {
           role: 'alert',
           style: { color: dangerColor, fontSize: '12px', margin: '6px 0', wordBreak: 'break-word' }
         }, props.formError) : null,
-        h('div', { style: actionsStyle() },
-          h('button', { style: buttonStyle(true), disabled: props.busy, onClick: props.onSave },
+        h('div', { style: footerStyle() },
+          h('button', { type: 'button', style: buttonStyle(true, props.busy), disabled: props.busy, onClick: props.onSave },
             props.busy ? '保存中…' : '保存'),
-          h('button', { style: buttonStyle(false), disabled: props.busy, onClick: props.onCancel }, '取消')))
+          h('button', { type: 'button', style: buttonStyle(false, props.busy), disabled: props.busy, onClick: props.onCancel }, '取消')))
     }
 
     /** 单台主机：纵向堆叠的块（窄列友好），字段行自动换行 */
     function HostBlock(props) {
+      // 编辑态仍然占着这张卡片原来的位置，只把详情与操作区换成内联表单。
+      if (props.editing) return h(HostEditor, props.editing)
       var host = props.host
       var isDefault = props.isDefault
       var target = (host.user ? host.user + '@' : '') + host.host + (host.port && host.port !== 22 ? ':' + host.port : '')
@@ -505,24 +622,24 @@ window.__ModuleLoader__.load({
             '删除 ' + host.name + '？清单里会移除它' + (host.passwordRef ? '，已存密码也一并清除' : '') + '，且不可撤销。'),
           h('div', { style: rowStyle() },
             h('button', {
-              style: Object.assign(buttonStyle(false), { color: dangerColor }), disabled: props.busy,
+              style: Object.assign(buttonStyle(false, props.busy), { color: dangerColor }), disabled: props.busy,
               onClick: function () { props.onConfirmRemove(host.name) }
             }, '确认删除'),
-            h('button', { style: buttonStyle(false), disabled: props.busy, onClick: props.onCancelRemove }, '取消')))
+            h('button', { style: buttonStyle(false, props.busy), disabled: props.busy, onClick: props.onCancelRemove }, '取消')))
         : h('div', { key: 'actions', style: actionsStyle() },
-          h('button', { style: buttonStyle(false), disabled: props.busy, onClick: function () { props.onEdit(host) } }, '编辑'),
-          h('button', { style: buttonStyle(false), disabled: props.busy, onClick: function () { props.onTest(host.name) } },
+          h('button', { style: buttonStyle(false, props.busy), disabled: props.busy, onClick: function () { props.onEdit(host) } }, '编辑'),
+          h('button', { style: buttonStyle(false, props.busy), disabled: props.busy, onClick: function () { props.onTest(host.name) } },
             props.busy ? '测试中…' : '测试连接'),
           h('button', {
-            style: buttonStyle(false), disabled: props.busy || isDefault,
+            style: buttonStyle(false, props.busy || isDefault), disabled: props.busy || isDefault,
             onClick: function () { props.onDefault(host.name) }
           }, isDefault ? '已是默认' : '设为默认'),
           h('button', {
-            style: Object.assign(buttonStyle(false), { color: dangerColor }),
+            style: Object.assign(buttonStyle(false, props.busy), { color: dangerColor }),
             disabled: props.busy, onClick: function () { props.onRemove(host.name) }
           }, '删除'))
 
-      return h('div', { style: Object.assign(boxStyle(), { marginTop: '8px' }) },
+      return h('div', { style: Object.assign(boxStyle(), { marginTop: '8px' }), 'data-ssh-host': host.name },
         h('div', { style: Object.assign(rowStyle(), { marginBottom: '4px' }) },
           h('span', { style: { fontWeight: 600, fontSize: '13px' } }, host.name),
           isDefault ? h('span', { style: badgeStyle('accent') }, '默认') : null,
@@ -559,9 +676,12 @@ window.__ModuleLoader__.load({
       var state = useState({ loading: true, error: null, data: null })
       var view = state[0]
       var setView = state[1]
-      var editor = useState({ open: false, previousName: '', draft: emptyDraft() })
+      var editor = useState({ open: false, previousName: '', draft: emptyDraft(), baseline: emptyDraft() })
       var edit = editor[0]
       var setEdit = editor[1]
+      var pendingState = useState(null)
+      var pendingSwitch = pendingState[0]
+      var setPendingSwitch = pendingState[1]
       var message = useState(null)
       var log = message[0]
       var setLog = message[1]
@@ -591,9 +711,15 @@ window.__ModuleLoader__.load({
       }
 
       useEffect(function () { load() }, [])
+      useEffect(function () {
+        if (!pendingSwitch || typeof document === 'undefined') return
+        var prompt = document.querySelector('[data-ssh-hosts-switch-prompt]')
+        if (prompt && typeof prompt.scrollIntoView === 'function') prompt.scrollIntoView({ block: 'nearest' })
+      }, [pendingSwitch])
 
       function closeEditor() {
-        setEdit({ open: false, previousName: '', draft: emptyDraft() })
+        setEdit({ open: false, previousName: '', draft: emptyDraft(), baseline: emptyDraft() })
+        setPendingSwitch(null)
         setForm(null)
       }
 
@@ -609,20 +735,58 @@ window.__ModuleLoader__.load({
         }).finally(function () { setBusy(null) })
       }
 
-      function openNew() {
-        setEdit({ open: true, previousName: '', draft: emptyDraft() })
-        setForm(null)
-        setLog(null)
-        setConfirmName('')
-      }
-      function openEdit(host) {
-        setEdit({ open: true, previousName: host.name, draft: draftOf(host) })
+      function beginEdit(previousName, draft) {
+        setEdit({ open: true, previousName: previousName, draft: draft, baseline: draft })
+        setPendingSwitch(null)
         setForm(null)
         setLog(null)
         setConfirmName('')
       }
 
+      /** 当前表单是否偏离了打开时的草稿。空新增表单没动过，就不该拦切换。 */
+      function hasUnsavedChanges() {
+        return edit.open && !sameDraft(edit.draft, edit.baseline)
+      }
+
+      function switchTo(target) {
+        setPendingSwitch(null)
+        if (target.kind === 'new') {
+          beginEdit('', emptyDraft())
+        } else {
+          beginEdit(target.name, draftOf(target.host))
+        }
+      }
+
+      function requestSwitch(target) {
+        if (busy !== null) return
+        var sameTarget = edit.open && (
+          target.kind === 'new' ? edit.previousName === '' : edit.previousName === target.name
+        )
+        if (sameTarget) return
+        if (hasUnsavedChanges()) {
+          setPendingSwitch(target)
+          setConfirmName('')
+          return
+        }
+        switchTo(target)
+      }
+
+      function openNew() {
+        requestSwitch({ kind: 'new' })
+      }
+      function openEdit(host) {
+        requestSwitch({ kind: 'edit', name: host.name, host: host })
+      }
+
+      function remainOnEditor() {
+        setPendingSwitch(null)
+      }
+      function discardAndSwitch() {
+        if (pendingSwitch) switchTo(pendingSwitch)
+      }
+
       function save() {
+        if (busy !== null) return
         var draft = edit.draft
         var hosts = (view.data && view.data.hosts) || []
         var previous = hosts.filter(function (host) { return host.name === edit.previousName })[0]
@@ -728,48 +892,98 @@ window.__ModuleLoader__.load({
             : h('span', { style: { color: dangerColor } }, '　' + data.reason)))
         if (data.error) children.push(h('div', { key: 'stale', role: 'alert', style: mutedWith({ color: dangerColor }) }, '上次重载失败：' + data.error))
 
+        var addingNew = edit.open && edit.previousName === ''
+        var editingExisting = edit.open && edit.previousName !== ''
+        var existingHost = editingExisting
+          ? data.hosts.filter(function (host) { return host.name === edit.previousName })[0] || {}
+          : {}
+        var editorProps = edit.open ? {
+          draft: edit.draft, previousName: edit.previousName,
+          hostName: editingExisting ? edit.previousName : '', busy: busy !== null,
+          passwordSupported: data.passwordSupported !== false,
+          errors: (form && form.fields) || {},
+          formError: form ? form.message : null,
+          existing: existingHost,
+          switchPrompt: pendingSwitch ? {
+            targetLabel: pendingSwitch.kind === 'new' ? '新增主机' : pendingSwitch.name,
+            onStay: remainOnEditor,
+            onDiscard: discardAndSwitch
+          } : null,
+          onDismissSwitch: remainOnEditor,
+          setDraft: function (updater) {
+            setEdit(function (prev) {
+              var draft = typeof updater === 'function' ? updater(prev.draft) : updater
+              return { open: prev.open, previousName: prev.previousName, draft: draft, baseline: prev.baseline }
+            })
+          },
+          onSave: save,
+          onCancel: closeEditor
+        } : null
+
+        // 「新增主机」固定在列表上方；表单本身在列表顶部展开，不再追加到页面末尾。
+        if (data.writable) {
+          var addDisabled = busy !== null || addingNew
+          children.push(h('div', { key: 'toolbar', style: Object.assign(actionsStyle(), { margin: '0 0 8px' }) },
+            h('button', {
+              key: 'new', type: 'button', style: buttonStyle(true, addDisabled),
+              disabled: addDisabled, onClick: openNew
+            }, '新增主机')))
+        }
+
         if (data.hosts.length === 0) {
-          children.push(h('div', { key: 'empty', style: boxStyle() },
-            h('div', { style: { fontSize: '13px', fontWeight: 600, marginBottom: '4px' } }, '还没有主机'),
-            h('div', { style: muted }, '最少只要两项：名称（agent 就用它引用这台机器）和地址。密码或密钥之后再补也行。'),
-            h('div', { style: mutedWith({ marginTop: '4px' }) },
-              '也可以直接手工编辑上面那个清单文件，改完点「重新读取」。'),
-            data.writable
-              ? h('div', { style: actionsStyle() },
-                h('button', { key: 'new', style: buttonStyle(true), disabled: busy !== null, onClick: openNew }, '新增主机'))
-              : null))
+          if (addingNew) {
+            children.push(h(HostEditor, Object.assign({ key: 'new-host-editor' }, editorProps)))
+          } else {
+            children.push(h('div', { key: 'empty', style: boxStyle() },
+              h('div', { style: { fontSize: '13px', fontWeight: 600, marginBottom: '4px' } }, '还没有主机'),
+              h('div', { style: muted }, '最少只要两项：名称（agent 就用它引用这台机器）和地址。密码或密钥之后再补也行。'),
+              h('div', { style: mutedWith({ marginTop: '4px' }) },
+                '也可以直接手工编辑上面那个清单文件，改完点「重新读取」。')))
+          }
         } else {
-          var filtered = filterHosts(data.hosts, query)
+          // 表单打开期间始终显示全部主机（草稿不能输入过滤词，新增表单也不会被过滤藏掉）；
+          // query 本身保留，保存或取消后原过滤条件自动回来。
+          var filterLocked = busy !== null || edit.open
+          var filtered = edit.open ? data.hosts : filterHosts(data.hosts, query)
           if (data.hosts.length > 1) {
             children.push(h('div', { key: 'filter', style: { margin: '0 0 6px' } },
               h('input', {
-                type: 'search', value: query, 'aria-label': '过滤主机',
-                placeholder: '过滤：名称 / 地址 / 标签 / 备注', style: inputStyle(),
+                type: 'search', value: edit.open ? '' : query, 'aria-label': '过滤主机', disabled: filterLocked,
+                placeholder: '过滤：名称 / 地址 / 标签 / 备注',
+                style: Object.assign(inputStyle(), edit.open ? { opacity: 0.6 } : null),
                 onChange: function (e) { setQuery(e.target.value) }
               }),
               h('div', { style: mutedWith({ marginTop: '4px' }) },
-                query.length > 0
-                  ? ('匹配 ' + filtered.length + ' / ' + data.hosts.length + ' 台')
-                  : ('共 ' + data.hosts.length + ' 台'))))
+                edit.open
+                  ? '表单打开时显示全部主机；保存或取消后可继续过滤。'
+                  : (query.length > 0
+                    ? ('匹配 ' + filtered.length + ' / ' + data.hosts.length + ' 台')
+                    : ('共 ' + data.hosts.length + ' 台')))))
           }
           if (filtered.length === 0) {
             children.push(h('div', { key: 'nomatch', style: muted },
               '没有匹配「' + query + '」的主机。',
               h('button', {
-                style: Object.assign(buttonStyle(false), { marginLeft: '6px' }),
+                style: Object.assign(buttonStyle(false, filterLocked), { marginLeft: '6px' }), disabled: filterLocked,
                 onClick: function () { setQuery('') }
               }, '清除过滤')))
           } else {
-            children.push(h('div', { key: 'list' }, filtered.map(function (host) {
-              return h(HostBlock, {
+            var cards = []
+            if (addingNew) {
+              cards.push(h(HostEditor, Object.assign({ key: 'new-host-editor' }, editorProps)))
+            }
+            filtered.forEach(function (host) {
+              cards.push(h(HostBlock, {
                 key: host.name, host: host, busy: busy !== null,
                 isDefault: data.defaultHost === host.name,
                 test: tests[host.name],
                 confirming: confirmName === host.name,
+                editing: editingExisting && edit.previousName === host.name ? editorProps : null,
                 onEdit: openEdit, onRemove: setConfirmName, onConfirmRemove: remove, onCancelRemove: function () { setConfirmName('') },
                 onDefault: setDefault, onTest: testHost
-              })
-            })))
+              }))
+            })
+            children.push(h('div', { key: 'list' }, cards))
           }
           if (data.defaultHost) {
             children.push(h('div', { key: 'def', style: mutedWith({ marginTop: '6px' }) },
@@ -793,30 +1007,9 @@ window.__ModuleLoader__.load({
             '当前 profile 没有 credentials 服务：密码登录不可用，请用密钥或 ssh-agent。'))
         }
 
-        if (edit.open) {
-          children.push(h(HostEditor, {
-            key: 'editor', draft: edit.draft, previousName: edit.previousName, busy: busy !== null,
-            passwordSupported: data.passwordSupported !== false,
-            errors: (form && form.fields) || {},
-            formError: form ? form.message : null,
-            existing: data.hosts.filter(function (host) { return host.name === edit.previousName })[0] || {},
-            setDraft: function (updater) {
-              setEdit(function (prev) {
-                var draft = typeof updater === 'function' ? updater(prev.draft) : updater
-                return { open: prev.open, previousName: prev.previousName, draft: draft }
-              })
-            },
-            onSave: save,
-            onCancel: closeEditor
-          }))
-        }
-
         var actions = []
-        if (data.writable && !edit.open && data.hosts.length > 0) {
-          actions.push(h('button', { key: 'new', style: buttonStyle(true), disabled: busy !== null, onClick: openNew }, '新增主机'))
-        }
         actions.push(h('button', {
-          key: 'reload', style: buttonStyle(false), disabled: busy !== null,
+          key: 'reload', style: buttonStyle(false, busy !== null), disabled: busy !== null,
           onClick: function () {
             run({ kind: 'reload' }, post('/reload'), function (value) {
               setLog(value.ok
@@ -976,12 +1169,14 @@ window.__ModuleLoader__.load({
       __test: {
         Card: Card,
         HostEditor: HostEditor,
+        SwitchPrompt: SwitchPrompt,
         HostBlock: HostBlock,
         UsageHint: UsageHint,
         Field: Field,
         draftOf: draftOf,
         payloadOf: payloadOf,
         emptyDraft: emptyDraft,
+        sameDraft: sameDraft,
         authLabel: authLabel,
         validateDraft: validateDraft,
         filterHosts: filterHosts,

@@ -229,7 +229,7 @@ test('窄列布局：没有宽表格、没有固定两列，处处可换行可�
     "boxSizing: 'border-box'",
     "overflowWrap: 'anywhere'",
     "wordBreak: 'break-word'",
-    "repeat(auto-fit, minmax(180px, 1fr))",
+    "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
     "wordBreak: 'break-all'"
   ]) {
     assert.ok(source.includes(rule), `缺少窄列布局规则：${rule}`)
@@ -622,6 +622,34 @@ test('编辑器：错误就地显示在字段上；Enter 保存 / Esc 取消', a
   assert.equal(cancelled, 1, 'Esc 应触发取消')
   container.props.onKeyDown(press('SELECT'))
   assert.equal(saved, 1, '焦点在下拉框上时 Enter 不该提交表单')
+  container.props.onKeyDown({ ...press('INPUT'), isComposing: true })
+  container.props.onKeyDown({ ...press('INPUT'), keyCode: 229 })
+  assert.equal(saved, 1, '输入法用 Enter 上屏时不能误保存')
+})
+
+test('编辑器：保存中锁定字段并忽略 Enter / Esc，禁用按钮外观明确', async () => {
+  const { HostEditor, draftOf } = await internals()
+  let saved = 0
+  let cancelled = 0
+  const tree = HostEditor({
+    draft: draftOf(PASSWORD_HOST), previousName: 'pw-01', busy: true, passwordSupported: true,
+    existing: PASSWORD_HOST, setDraft: () => {}, onSave: () => { saved += 1 }, onCancel: () => { cancelled += 1 }
+  })
+  const fieldset = rawNodes(tree, node => node.type === 'fieldset')[0]
+  assert.equal(fieldset.props.disabled, true, '保存中应原生禁用所有字段控件')
+  const save = buttonNamed(tree, '保存中…')
+  const cancel = buttonNamed(tree, '取消')
+  for (const button of [save, cancel]) {
+    assert.equal(button.props.disabled, true)
+    assert.equal(button.props.style.opacity, 0.55)
+    assert.equal(button.props.style.cursor, 'not-allowed')
+  }
+  const container = rawNodes(tree, node => node.type === 'div' && typeof node.props?.onKeyDown === 'function')[0]
+  const press = key => ({ key, target: { tagName: 'INPUT' }, preventDefault() {} })
+  container.props.onKeyDown(press('Enter'))
+  container.props.onKeyDown(press('Escape'))
+  assert.equal(saved, 0, '保存中不能再触发一次保存')
+  assert.equal(cancelled, 0, '保存中 Esc 不能假装已取消')
 })
 
 test('整张卡片：没有主机时给出可照做的空状态', async () => {
@@ -678,6 +706,452 @@ test('整张卡片：多台主机时出现过滤框与台数（style 被冻结�
   } finally {
     if (previousFetch === undefined) delete globalThis.fetch
     else globalThis.fetch = previousFetch
+  }
+})
+
+function nodesWithProp(tree, key, value) {
+  const found = []
+  walk(tree, node => {
+    if (node.props && Object.prototype.hasOwnProperty.call(node.props, key)
+      && (value === undefined || node.props[key] === value)) found.push(node)
+  })
+  return found
+}
+
+function rawNodes(tree, predicate) {
+  const found = []
+  function visit(node) {
+    if (node === null || node === undefined || typeof node === 'boolean') return
+    if (Array.isArray(node)) { node.forEach(visit); return }
+    if (typeof node !== 'object') return
+    if (predicate(node)) found.push(node)
+    if (node.props) visit(node.props.children)
+  }
+  visit(tree)
+  return found
+}
+
+function buttonsOf(tree) {
+  const buttons = []
+  walk(tree, node => {
+    if (node.type === 'button') buttons.push({ node, text: String(node.props.children).trim() })
+  })
+  return buttons
+}
+
+function buttonNamed(tree, label) {
+  const button = buttonsOf(tree).find(item => item.text === label)
+  assert.ok(button, `找不到按钮「${label}」`)
+  return button.node
+}
+
+function fieldNamed(tree, label) {
+  const field = nodesWithProp(tree, 'label', label)
+    .find(node => typeof node.type === 'function' && node.type.name === 'Field')
+  assert.ok(field, `找不到字段「${label}」`)
+  return field
+}
+
+function fieldLabels(scope) {
+  const labels = []
+  walk(scope, node => {
+    if (typeof node.type === 'function' && ['Field', 'Select', 'Check'].includes(node.type.name)) {
+      labels.push(node.props.label)
+    }
+  })
+  return labels
+}
+
+function rawHostList(tree) {
+  return rawNodes(tree, node => Array.isArray(node.props?.children)
+    && node.props.children.some(child => typeof child?.type === 'function'
+      && ['HostBlock', 'HostEditor'].includes(child.type.name)))[0]
+}
+
+function rawChildren(node) {
+  const children = node.props?.children
+  if (children === undefined) return []
+  return Array.isArray(children) ? children : [children]
+}
+
+function viewOf(hosts) {
+  return {
+    file: '/home/u/.dsh/ssh-hosts.yaml', writable: true, source: 'file', reason: '',
+    defaultHost: '', configuredDefaultHost: '', error: null,
+    fileInfo: { exists: true, mode: '0600' }, passwordSupported: true,
+    hosts: hosts.map(host => ({ ...host }))
+  }
+}
+
+function cardFetch(initial, onPost) {
+  let current = initial
+  const calls = []
+  const previous = globalThis.fetch
+  globalThis.fetch = async (url, init = {}) => {
+    const method = String(init.method || 'GET').toUpperCase()
+    const body = init.body ? JSON.parse(init.body) : null
+    calls.push({ url: String(url), method, body })
+    if (method === 'POST' && String(url) === '/ssh-hosts/hosts') {
+      const before = body.previousName
+        ? current.hosts.find(host => host.name === body.previousName)
+        : undefined
+      const nextHost = { ...before, ...body.host }
+      const hosts = before
+        ? current.hosts.map(host => host.name === body.previousName ? nextHost : host)
+        : [...current.hosts, nextHost]
+      current = viewOf(hosts)
+      if (onPost) onPost(body)
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          value: { action: before ? 'updated' : 'added', name: nextHost.name, total: hosts.length }
+        })
+      }
+    }
+    return { ok: true, json: async () => ({ ok: true, value: current }) }
+  }
+  return {
+    calls,
+    restore() {
+      if (previous === undefined) delete globalThis.fetch
+      else globalThis.fetch = previous
+    }
+  }
+}
+
+async function settleUi() {
+  await new Promise(resolve => setTimeout(resolve, 0))
+}
+
+const KEY_HOST = {
+  ...PASSWORD_HOST,
+  name: 'key-01',
+  host: '10.0.0.12',
+  user: 'deploy',
+  port: 2222,
+  identityFile: '/keys/id_ed25519',
+  passwordRef: '',
+  passwordConfigured: false,
+  passwordSource: undefined,
+  tags: ['web'],
+  description: 'Web 前端',
+  defaultWorkdir: '/srv/web'
+}
+const DB_HOST = {
+  ...KEY_HOST,
+  name: 'db-01',
+  host: '10.0.0.13',
+  user: 'ro',
+  tags: ['db'],
+  description: '只读从库',
+  defaultWorkdir: '/srv/db'
+}
+
+test('编辑器：标题明确、按三组展示、优先字段在前、认证字段随方式变化、操作在末尾', async () => {
+  const { HostEditor, draftOf, emptyDraft, sameDraft } = await internals()
+  function draw(draft, host, extra = {}) {
+    return HostEditor({
+      draft, previousName: host ? host.name : '', existing: host || {},
+      busy: false, passwordSupported: true, setDraft: () => {}, onSave: () => {}, onCancel: () => {},
+      ...extra
+    })
+  }
+
+  const keyTree = draw(draftOf(KEY_HOST), KEY_HOST)
+  assert.match(textOf(keyTree), /编辑主机 · key-01/)
+  assert.equal(textOf(draw(emptyDraft(), null)).includes('新增主机'), true)
+
+  const groups = rawNodes(keyTree, node => node.type === 'section')
+  assert.deepEqual(groups.map(group => group.props['aria-label']), ['连接信息', '登录认证', '其他设置'])
+  assert.deepEqual(fieldLabels(groups[0]), [
+    '名称（agent 用这个名字引用）', '地址 / IP', '登录用户', '端口（默认 22）'
+  ])
+  assert.deepEqual(fieldLabels(groups[1]), ['登录方式', '私钥路径（可写 ~，权限必须 0600）'])
+  assert.deepEqual(fieldLabels(groups[2]), [
+    '跳板机（本清单里的名称，或 user@host:port）', '默认远端目录（绝对路径）', '标签（逗号分隔）', '备注',
+    '只读主机（拒绝写文件；这是给模型的护栏，不是沙箱）'
+  ])
+
+  // 密码模式不显示私钥；密钥+密码同时显示私钥与密码；ssh-agent 只保留登录方式。
+  const pwTree = draw(draftOf(PASSWORD_HOST), PASSWORD_HOST)
+  const pwAuth = rawNodes(pwTree, node => node.type === 'section')[1]
+  assert.deepEqual(fieldLabels(pwAuth), ['登录方式', '密码'])
+  const bothDraft = { ...draftOf(KEY_HOST), auth: 'key+password', passwordRef: 'REF', password: 'x' }
+  const bothAuth = rawNodes(draw(bothDraft, KEY_HOST), node => node.type === 'section')[1]
+  assert.deepEqual(fieldLabels(bothAuth), ['登录方式', '私钥路径（可写 ~，权限必须 0600）', '密码'])
+  const agentDraft = { ...draftOf(KEY_HOST), auth: 'agent' }
+  const agentAuth = rawNodes(draw(agentDraft, KEY_HOST), node => node.type === 'section')[1]
+  assert.deepEqual(fieldLabels(agentAuth), ['登录方式'])
+
+  // 从已存密码切走时明示会清除密码；仍保留密码的登录方式不误报。
+  const switchedToKey = draw({ ...draftOf(PASSWORD_HOST), auth: 'key', identityFile: '/keys/id_ed25519' }, PASSWORD_HOST)
+  assert.match(textOf(switchedToKey), /保存后将清除这台主机的已存密码/)
+  assert.equal(textOf(pwTree).includes('保存后将清除'), false)
+  const keepBoth = draw({ ...draftOf(PASSWORD_HOST), auth: 'key+password', identityFile: '/keys/id_ed25519' }, PASSWORD_HOST)
+  assert.equal(textOf(keepBoth).includes('保存后将清除'), false)
+  const clearedExplicitly = draw({
+    ...draftOf(PASSWORD_HOST), auth: 'key', identityFile: '/keys/id_ed25519', passwordRef: ''
+  }, PASSWORD_HOST)
+  assert.equal(textOf(clearedExplicitly).includes('保存后将清除'), false, '已明确确认清除后不重复警告')
+
+  // 错误仍紧贴字段，保存/取消是表单末尾的唯一操作行。
+  const errorTree = draw(draftOf(KEY_HOST), KEY_HOST, { errors: { port: '端口是 1-65535 的整数' } })
+  assert.equal(fieldNamed(errorTree, '端口（默认 22）').props.error, '端口是 1-65535 的整数')
+  const portLabel = nodesWithProp(errorTree, 'label', '端口（默认 22）')
+    .find(node => typeof node.type === 'function' && node.type.name === 'Field')
+  assert.ok(portLabel)
+  const alertTexts = nodesWithProp(errorTree, 'role', 'alert').map(textOf)
+  assert.equal(alertTexts.some(text => text.includes('端口是 1-65535 的整数')), true)
+  const rootChildren = keyTree.props.children.filter(Boolean)
+  const footer = rootChildren[rootChildren.length - 1]
+  assert.deepEqual(buttonsOf(footer).map(item => item.text), ['保存', '取消'])
+
+  assert.equal(sameDraft(draftOf(KEY_HOST), draftOf(KEY_HOST)), true)
+  assert.equal(sameDraft(draftOf(KEY_HOST), { ...draftOf(KEY_HOST), user: 'typo' }), false)
+  assert.equal(sameDraft(emptyDraft(), emptyDraft()), true)
+})
+
+test('卡片交互：新增主机入口在列表上方，点击后在列表顶部展开空表单，取消恢复原列表', async () => {
+  const React = statefulReact()
+  const { moduleExports } = await loadBundle(() => React)
+  const Card = moduleExports.__test.Card
+  const mock = cardFetch(viewOf([PASSWORD_HOST, KEY_HOST]))
+  try {
+    React.__render(Card, {})
+    React.__runEffects()
+    await settleUi()
+    let tree = React.__render(Card, {})
+    const rootChildren = tree.props.children.filter(Boolean)
+    const toolbar = rawNodes(tree, node => node.type === 'div' && rawChildren(node).some(child =>
+      child?.type === 'button' && child.props.children === '新增主机'))[0]
+    assert.ok(toolbar, '新增主机入口应单独位于列表上方')
+    assert.ok(rootChildren.indexOf(toolbar) < rootChildren.indexOf(rawHostList(tree)))
+    assert.deepEqual(rawHostList(tree).props.children.map(child => child.props.host.name), ['pw-01', 'key-01'])
+
+    buttonNamed(tree, '新增主机').props.onClick()
+    tree = React.__render(Card, {})
+    const list = rawHostList(tree)
+    assert.equal(list.props.children[0].type.name, 'HostEditor', '空表单必须排在主机列表最前面')
+    assert.deepEqual(list.props.children.slice(1).map(child => child.props.host.name), ['pw-01', 'key-01'])
+    const editor = nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'new')[0]
+    assert.ok(editor)
+    assert.match(textOf(editor), /新增主机/)
+    const draftFields = []
+    walk(editor, node => {
+      if (typeof node.type === 'function' && node.type.name === 'Field') draftFields.push(node)
+    })
+    assert.ok(draftFields.length >= 7)
+    for (const field of draftFields) assert.equal(String(field.props.value ?? ''), '', `${field.props.label} 应为空`)
+    const addWhileOpen = buttonNamed(tree, '新增主机')
+    assert.equal(addWhileOpen.props.disabled, true, '新增表单已打开时不再重复重置')
+    assert.equal(addWhileOpen.props.style.opacity, 0.55)
+    assert.equal(addWhileOpen.props.style.cursor, 'not-allowed')
+
+    buttonNamed(editor, '取消').props.onClick()
+    tree = React.__render(Card, {})
+    assert.equal(nodesWithProp(tree, 'data-ssh-hosts-host-editor').length, 0)
+    assert.deepEqual(rawHostList(tree).props.children.map(child => child.props.host.name), ['pw-01', 'key-01'])
+    assert.match(textOf(tree), /pw-01/)
+    assert.match(textOf(tree), /key-01/)
+    assert.deepEqual(mock.calls.map(call => call.method), ['GET'], '取消不应保存或改动主机')
+  } finally {
+    mock.restore()
+  }
+})
+
+test('卡片交互：编辑表单留在原卡片并替换详情/操作区，取消和保存都返回原卡片', async () => {
+  const React = statefulReact()
+  const { moduleExports } = await loadBundle(() => React)
+  const Card = moduleExports.__test.Card
+  const mock = cardFetch(viewOf([PASSWORD_HOST, KEY_HOST]))
+  try {
+    React.__render(Card, {})
+    React.__runEffects()
+    await settleUi()
+    let tree = React.__render(Card, {})
+    buttonNamed(nodesWithProp(tree, 'data-ssh-host', 'pw-01')[0], '编辑').props.onClick()
+    tree = React.__render(Card, {})
+
+    const list = rawHostList(tree)
+    assert.deepEqual(list.props.children.map(child => [child.props.host.name, Boolean(child.props.editing)]),
+      [['pw-01', true], ['key-01', false]])
+    let editor = nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'pw-01')[0]
+    assert.ok(editor)
+    assert.equal(editor.props['data-ssh-host'], 'pw-01', '表单仍占据原主机卡片的位置')
+    assert.match(textOf(editor), /编辑主机 · pw-01/)
+    assert.equal(textOf(editor).includes('测试连接'), false, '编辑态替换详情与操作区')
+    assert.equal(textOf(editor).includes('设为默认'), false)
+    assert.equal(fieldNamed(editor, '名称（agent 用这个名字引用）').props.value, 'pw-01')
+    assert.match(textOf(nodesWithProp(tree, 'data-ssh-host', 'key-01')[0]), /测试连接/)
+
+    buttonNamed(editor, '取消').props.onClick()
+    tree = React.__render(Card, {})
+    assert.equal(nodesWithProp(tree, 'data-ssh-hosts-host-editor').length, 0)
+    let card = nodesWithProp(tree, 'data-ssh-host', 'pw-01')[0]
+    assert.match(textOf(card), /测试连接/)
+    assert.match(textOf(card), /已保存（file）/)
+    assert.match(textOf(nodesWithProp(tree, 'data-ssh-host', 'key-01')[0]), /测试连接/)
+    assert.deepEqual(mock.calls.map(call => call.method), ['GET'])
+
+    buttonNamed(card, '编辑').props.onClick()
+    tree = React.__render(Card, {})
+    editor = nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'pw-01')[0]
+    fieldNamed(editor, '登录用户').props.onChange('ops')
+    tree = React.__render(Card, {})
+    editor = nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'pw-01')[0]
+    assert.equal(fieldNamed(editor, '登录用户').props.value, 'ops')
+    buttonNamed(editor, '保存').props.onClick()
+    tree = React.__render(Card, {})
+    await settleUi()
+    await settleUi()
+    tree = React.__render(Card, {})
+    assert.equal(nodesWithProp(tree, 'data-ssh-hosts-host-editor').length, 0)
+    card = nodesWithProp(tree, 'data-ssh-host', 'pw-01')[0]
+    assert.match(textOf(card), /ops@10\.0\.0\.21/, '保存后回到原主机卡片并展示新值')
+    assert.match(textOf(card), /测试连接/)
+    assert.match(textOf(nodesWithProp(tree, 'data-ssh-host', 'key-01')[0]), /key-01/)
+    const post = mock.calls.find(call => call.method === 'POST')
+    assert.ok(post)
+    assert.equal(post.url, '/ssh-hosts/hosts')
+    assert.equal(post.body.previousName, 'pw-01')
+    assert.equal(post.body.host.user, 'ops')
+  } finally {
+    mock.restore()
+  }
+})
+
+test('卡片交互：编辑或新增有未保存修改时，切换先提示；继续/放弃都不丢错数据', async () => {
+  const React = statefulReact()
+  const { moduleExports } = await loadBundle(() => React)
+  const Card = moduleExports.__test.Card
+  const mock = cardFetch(viewOf([PASSWORD_HOST, KEY_HOST]))
+  try {
+    React.__render(Card, {})
+    React.__runEffects()
+    await settleUi()
+    let tree = React.__render(Card, {})
+
+    // 未改过草稿时切换不打扰用户。
+    buttonNamed(nodesWithProp(tree, 'data-ssh-host', 'pw-01')[0], '编辑').props.onClick()
+    tree = React.__render(Card, {})
+    buttonNamed(nodesWithProp(tree, 'data-ssh-host', 'key-01')[0], '编辑').props.onClick()
+    tree = React.__render(Card, {})
+    assert.equal(nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'key-01').length, 1)
+    assert.equal(nodesWithProp(tree, 'role', 'alertdialog').length, 0)
+    buttonNamed(nodesWithProp(tree, 'data-ssh-host', 'key-01')[0], '取消').props.onClick()
+    tree = React.__render(Card, {})
+
+    // 编辑 pw-01，改一个字段后尝试点「新增主机」或编辑 key-01，都必须先提示。
+    buttonNamed(nodesWithProp(tree, 'data-ssh-host', 'pw-01')[0], '编辑').props.onClick()
+    tree = React.__render(Card, {})
+    let editor = nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'pw-01')[0]
+    fieldNamed(editor, '登录用户').props.onChange('typed-user')
+    tree = React.__render(Card, {})
+    buttonNamed(tree, '新增主机').props.onClick()
+    tree = React.__render(Card, {})
+    editor = nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'pw-01')[0]
+    assert.equal(fieldNamed(editor, '登录用户').props.value, 'typed-user', '提示出现时原草稿仍在')
+    assert.equal(nodesWithProp(tree, 'role', 'alertdialog').length, 1)
+    assert.match(textOf(editor), /有未保存的修改/)
+    assert.match(textOf(editor), /切换到「新增主机」/)
+    buttonNamed(editor, '继续编辑').props.onClick()
+    tree = React.__render(Card, {})
+    editor = nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'pw-01')[0]
+    assert.equal(nodesWithProp(tree, 'role', 'alertdialog').length, 0)
+    assert.equal(fieldNamed(editor, '登录用户').props.value, 'typed-user')
+
+    buttonNamed(nodesWithProp(tree, 'data-ssh-host', 'key-01')[0], '编辑').props.onClick()
+    tree = React.__render(Card, {})
+    editor = nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'pw-01')[0]
+    assert.match(textOf(editor), /切换到「key-01」/)
+    buttonNamed(editor, '放弃修改并切换').props.onClick()
+    tree = React.__render(Card, {})
+    editor = nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'key-01')[0]
+    assert.ok(editor, '明确放弃后应切到目标主机')
+    assert.match(textOf(editor), /编辑主机 · key-01/)
+    assert.equal(fieldNamed(editor, '名称（agent 用这个名字引用）').props.value, 'key-01')
+    assert.equal(fieldNamed(editor, '登录用户').props.value, 'deploy')
+    assert.equal(textOf(tree).includes('typed-user'), false)
+    assert.equal(textOf(nodesWithProp(tree, 'data-ssh-host', 'pw-01')[0]).includes('已保存'), true)
+
+    // 取消后改为新增：空表单先输入，再切到 pw-01，同样先提示；放弃后草稿不落库。
+    buttonNamed(editor, '取消').props.onClick()
+    tree = React.__render(Card, {})
+    buttonNamed(tree, '新增主机').props.onClick()
+    tree = React.__render(Card, {})
+    editor = nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'new')[0]
+    fieldNamed(editor, '名称（agent 用这个名字引用）').props.onChange('temp-draft')
+    tree = React.__render(Card, {})
+    buttonNamed(nodesWithProp(tree, 'data-ssh-host', 'pw-01')[0], '编辑').props.onClick()
+    tree = React.__render(Card, {})
+    editor = nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'new')[0]
+    assert.equal(fieldNamed(editor, '名称（agent 用这个名字引用）').props.value, 'temp-draft')
+    assert.match(textOf(editor), /切换到「pw-01」/)
+    buttonNamed(editor, '放弃修改并切换').props.onClick()
+    tree = React.__render(Card, {})
+    assert.equal(nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'pw-01').length, 1)
+    assert.equal(textOf(tree).includes('temp-draft'), false)
+    assert.deepEqual(mock.calls.map(call => call.method), ['GET'], '切换/放弃绝不能偷偷保存或丢失已确认输入')
+  } finally {
+    mock.restore()
+  }
+})
+
+test('卡片交互：编辑/新增时保留全部主机且不被过滤吞掉，保存或取消后恢复原过滤', async () => {
+  const React = statefulReact()
+  const { moduleExports } = await loadBundle(() => React)
+  const Card = moduleExports.__test.Card
+  const mock = cardFetch(viewOf([PASSWORD_HOST, KEY_HOST]))
+  try {
+    React.__render(Card, {})
+    React.__runEffects()
+    await settleUi()
+    let tree = React.__render(Card, {})
+
+    // 过滤到只剩 key-01，再进入编辑：编辑期间两台都可见，但过滤条件保留供退出后恢复。
+    nodesWithProp(tree, 'type', 'search')[0].props.onChange({ target: { value: 'key-01' } })
+    tree = React.__render(Card, {})
+    assert.deepEqual(rawHostList(tree).props.children.map(child => child.props.host.name), ['key-01'])
+    buttonNamed(nodesWithProp(tree, 'data-ssh-host', 'key-01')[0], '编辑').props.onClick()
+    tree = React.__render(Card, {})
+    assert.equal(nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'key-01').length, 1)
+    assert.deepEqual(rawHostList(tree).props.children.map(child => [child.props.host.name, Boolean(child.props.editing)]),
+      [['pw-01', false], ['key-01', true]])
+    let search = nodesWithProp(tree, 'type', 'search')[0]
+    assert.equal(search.props.disabled, true)
+    assert.equal(search.props.value, '')
+    assert.match(textOf(tree), /表单打开时显示全部主机/)
+    buttonNamed(nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'key-01')[0], '取消').props.onClick()
+    tree = React.__render(Card, {})
+    search = nodesWithProp(tree, 'type', 'search')[0]
+    assert.equal(search.props.disabled, false)
+    assert.equal(search.props.value, 'key-01')
+    assert.deepEqual(rawHostList(tree).props.children.map(child => child.props.host.name), ['key-01'])
+
+    // 过滤词完全无匹配时仍能从上方新增：空表单位于全部主机列表顶部，取消后原过滤恢复。
+    search.props.onChange({ target: { value: 'no-such-host' } })
+    tree = React.__render(Card, {})
+    assert.equal(rawHostList(tree), undefined)
+    assert.match(textOf(tree), /没有匹配「no-such-host」的主机/)
+    buttonNamed(tree, '新增主机').props.onClick()
+    tree = React.__render(Card, {})
+    const list = rawHostList(tree)
+    assert.equal(list.props.children[0].type.name, 'HostEditor')
+    assert.deepEqual(list.props.children.slice(1).map(child => child.props.host.name), ['pw-01', 'key-01'])
+    assert.equal(nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'new').length, 1)
+    search = nodesWithProp(tree, 'type', 'search')[0]
+    assert.equal(search.props.disabled, true)
+    assert.equal(search.props.value, '')
+    buttonNamed(nodesWithProp(tree, 'data-ssh-hosts-host-editor', 'new')[0], '取消').props.onClick()
+    tree = React.__render(Card, {})
+    assert.equal(rawHostList(tree), undefined)
+    search = nodesWithProp(tree, 'type', 'search')[0]
+    assert.equal(search.props.disabled, false)
+    assert.equal(search.props.value, 'no-such-host')
+    assert.deepEqual(mock.calls.map(call => call.method), ['GET'])
+  } finally {
+    mock.restore()
   }
 })
 
